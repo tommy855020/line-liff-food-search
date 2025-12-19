@@ -1,0 +1,122 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>搜尋美食</title>
+    <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <style>
+        body { font-family: sans-serif; text-align: center; padding: 20px; }
+        .loader { border: 4px solid #f3f3f3; border-top: 4px solid #3498db; border-radius: 50%; width: 30px; height: 30px; animation: spin 2s linear infinite; margin: 20px auto; }
+        keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        #status { color: #555; font-size: 14px; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <div id="loader" class="loader"></div>
+    <div id="status">系統初始化中...</div>
+
+    <script>
+        // ★ 請修改為您的後端 API 網址 (HTTPS)
+        var CACHE_API_URL = "https://api.mydy.com.tw:444/api/location/cache";
+        var LIFF_ID = "2007349212-lhPinEpg";
+
+        // 不使用 async function，改用傳統 function
+        function main() {
+            // 1. 初始化 LIFF
+            liff.init({ liffId: LIFF_ID }).then(function() {
+                if (!liff.isLoggedIn()) {
+                    liff.login();
+                    return;
+                }
+
+                if (!liff.isInClient()) {
+                    updateStatus("請在 LINE App 內開啟此功能。", false);
+                    return;
+                }
+
+                // 2. 取得參數
+                var context = liff.getContext();
+                var userId = context ? context.userId : null;
+                var urlParams = new URLSearchParams(window.location.search);
+                var keyword = urlParams.get('keyword');
+
+                if (!keyword || !userId) {
+                    updateStatus("錯誤：缺少必要參數", false);
+                    return;
+                }
+
+                updateStatus("定位中...", true);
+
+                // 3. 取得 GPS (使用 Promise 封裝 Geolocation)
+                getGeolocationPromise().then(function(position) {
+
+                    updateStatus("同步資料中...", true);
+
+                    // 4. POST 座標給後端 (使用 fetch 的 Promise 寫法)
+                    var postData = {
+                        userId: userId,
+                        lat: position.coords.latitude,
+                        lng: position.coords.longitude
+                    };
+
+                    return fetch(CACHE_API_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(postData)
+                    });
+
+                }).then(function(response) {
+                    if (!response.ok) throw new Error("資料同步失敗");
+
+                    updateStatus("正在檢查權限...", true);
+                    // 5. 檢查權限
+                    return liff.permission.query('chat_message.write');
+
+                }).then(function(permissionStatus) {
+                    if (permissionStatus.state !== 'granted') {
+                        return liff.permission.requestAll();
+                    }
+                    return Promise.resolve(); // 已經有權限，直接往下
+
+                }).then(function() {
+                    // 6. 傳送訊息
+                    updateStatus("送出查詢中...", true);
+                    return liff.sendMessages([
+                        {
+                            type: 'text',
+                            text: "請推薦附近的" + keyword
+                        }
+                    ]);
+
+                }).then(function() {
+                    // 7. 成功，關閉視窗
+                    liff.closeWindow();
+
+                }).catch(function(err) {
+                    updateStatus("發生錯誤：" + err.message, false);
+                    alert("錯誤: " + err.message);
+                });
+
+            }).catch(function(err) {
+                updateStatus("LIFF 初始化失敗：" + err, false);
+            });
+        }
+
+        // 輔助函式：將 Geolocation 轉為 Promise
+        function getGeolocationPromise() {
+            return new Promise(function(resolve, reject) {
+                navigator.geolocation.getCurrentPosition(resolve, reject);
+            });
+        }
+
+        function updateStatus(msg, showLoader) {
+            document.getElementById('status').innerText = msg;
+            document.getElementById('loader').style.display = showLoader ? 'block' : 'none';
+        }
+
+        // 執行主程式
+        main();
+    </script>
+</body>
+</html>
